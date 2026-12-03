@@ -637,6 +637,33 @@ class TestInitMps:
         assert resumed_energy == pytest.approx(-3.5)
         mock_prev.state.canonical.assert_called_once_with(0)
 
+    def test_live_checkpoint_outranks_product_init(self, tmp_path):
+        from intraknot.algorithm import run_dmrg
+        from intraknot.algorithm.run_dmrg import _init_mps
+
+        live = tmp_path / "main" / "dmrg.ckpt"
+        live.parent.mkdir()
+        live.write_bytes(b"")
+        mock_prev = MagicMock()
+        mock_prev.n_sweeps = 4
+        mock_prev.energy = -2.5
+        mock_prev.converged = False
+
+        with (
+            patch.object(run_dmrg, "dmrg") as mock_dmrg,
+            patch.object(run_dmrg, "init_mps") as mock_init,
+        ):
+            mock_dmrg.Summary.load.return_value = mock_prev
+            mps, sweeps_done, resumed_energy = _init_mps(
+                _CFG_MODEL, {"init": "product", "max_bond": 32, "seed": 0},
+                8, None, tmp_path,
+            )
+
+        mock_init.assert_not_called()
+        assert mps is mock_prev.state
+        assert sweeps_done == 4
+        assert resumed_energy == pytest.approx(-2.5)
+
     def test_resume_falls_back_to_random_when_no_prior_checkpoint(self, tmp_path):
         from intraknot.algorithm import run_dmrg
         from intraknot.algorithm.run_dmrg import _init_mps
@@ -778,6 +805,133 @@ class TestRunSweepBudget:
             mock_dmrg_mod.run.return_value = _mock_summary()
             run_dmrg.run(run_dir)
 
+        assert mock_opts.n_sweeps == 10
+
+
+class TestRunLiveCheckpoint:
+    """`run()` loads `main/dmrg.ckpt` before `init`, and leaves an archive alone."""
+
+    def test_live_checkpoint_shortens_the_budget_and_offsets_the_table(self, tmp_path):
+        from intraknot.algorithm import run_dmrg
+
+        run_dir = tmp_path / "run"
+        run_dir.mkdir()
+        (run_dir / "config.toml").write_text(
+            '[geometry]\nlattice = "chain"\nlx = 8\n'
+            '[model]\ncategory = "bosonic"\n'
+            '[algorithm]\ninit = "product"\nn_sweeps = 10\nmax_bond = 4\n'
+        )
+        live = run_dir / "main" / "dmrg.ckpt"
+        live.parent.mkdir()
+        live.write_bytes(b"live")
+
+        loaded = MagicMock()
+        loaded.n_sweeps = 4
+        loaded.energy = -2.5
+        loaded.converged = False
+        mock_opts = MagicMock()
+        mock_opts.n_sweeps = 10
+        fresh = MagicMock()
+
+        with (
+            patch.object(run_dmrg, "alice") as mock_alice,
+            patch.object(run_dmrg, "logging") as ml,
+            patch.object(run_dmrg, "build_interaction",
+                         return_value=([], MagicMock(), MagicMock(L=8))),
+            patch.object(run_dmrg, "build_hamiltonian", return_value=MagicMock()),
+            patch.object(run_dmrg, "init_mps", return_value=fresh) as mock_init,
+            patch.object(run_dmrg, "dmrg") as mock_dmrg_mod,
+        ):
+            mock_alice.__version__ = "0.0.0"
+            ml.INFO = 20
+            mock_dmrg_mod.Summary.load.return_value = loaded
+            mock_dmrg_mod.Options.from_toml.return_value = mock_opts
+            mock_dmrg_mod.run.return_value = _mock_summary()
+            run_dmrg.run(run_dir)
+
+        mock_init.assert_not_called()
+        assert mock_dmrg_mod.run.call_args[0][0] is loaded.state
+        assert mock_opts.n_sweeps == 6
+        with (run_dir / "main" / "conv.csv").open(newline="") as handle:
+            rows = list(csv.DictReader(handle))
+        assert [row["sweep"] for row in rows] == ["5", "6"]
+        assert rows[0]["delta_energy"] == "5.000000e-01"
+        info = json.loads(
+            (run_dir / "main" / "attempts" / "attempt_01" / "info.json").read_text()
+        )
+        assert info["n_sweeps"] == 6
+
+    def test_unreadable_live_checkpoint_does_not_build_a_state(self, tmp_path):
+        from intraknot.algorithm import run_dmrg
+        from intraknot.status import FailureReason, RunState, read_status
+
+        run_dir = tmp_path / "run"
+        run_dir.mkdir()
+        _write_config_toml(run_dir)
+        live = run_dir / "main" / "dmrg.ckpt"
+        live.parent.mkdir()
+        live.write_bytes(b"truncated")
+
+        with (
+            patch.object(run_dmrg, "alice") as mock_alice,
+            patch.object(run_dmrg, "logging") as ml,
+            patch.object(run_dmrg, "build_interaction",
+                         return_value=([], MagicMock(), MagicMock(L=8))),
+            patch.object(run_dmrg, "build_hamiltonian", return_value=MagicMock()),
+            patch.object(run_dmrg, "init_mps") as mock_init,
+            patch.object(run_dmrg, "dmrg") as mock_dmrg_mod,
+        ):
+            mock_alice.__version__ = "0.0.0"
+            ml.INFO = 20
+            mock_dmrg_mod.Summary.load.side_effect = ValueError("truncated")
+            with pytest.raises(SystemExit):
+                run_dmrg.run(run_dir)
+
+        mock_init.assert_not_called()
+        mock_dmrg_mod.run.assert_not_called()
+        status = read_status(run_dir / "main" / "status.json")
+        assert status.state == RunState.INVALID
+        assert status.reason == FailureReason.BAD_PARAMETERS
+        assert status.restartable is False
+
+    def test_product_init_ignores_an_unconverged_archive(self, tmp_path):
+        from intraknot.algorithm import run_dmrg
+
+        run_dir = tmp_path / "run"
+        run_dir.mkdir()
+        _write_config_toml(run_dir)
+        archived = run_dir / "main" / "artifacts" / "state.ckpt"
+        archived.parent.mkdir(parents=True)
+        archived.write_bytes(b"archived")
+
+        archived_summary = MagicMock()
+        archived_summary.converged = False
+        archived_summary.n_sweeps = 4
+        archived_summary.energy = -2.5
+        mock_opts = MagicMock()
+        mock_opts.n_sweeps = 10
+        fresh = MagicMock()
+
+        with (
+            patch.object(run_dmrg, "alice") as mock_alice,
+            patch.object(run_dmrg, "logging") as ml,
+            patch.object(run_dmrg, "build_interaction",
+                         return_value=([], MagicMock(), MagicMock(L=8))),
+            patch.object(run_dmrg, "build_hamiltonian", return_value=MagicMock()),
+            patch.object(run_dmrg, "load_space", return_value=(MagicMock(), {})),
+            patch.object(run_dmrg, "init_mps", return_value=fresh) as mock_init,
+            patch.object(run_dmrg, "dmrg") as mock_dmrg_mod,
+            patch.object(run_dmrg, "write_status"),
+        ):
+            mock_alice.__version__ = "0.0.0"
+            ml.INFO = 20
+            mock_dmrg_mod.Summary.load.return_value = archived_summary
+            mock_dmrg_mod.Options.from_toml.return_value = mock_opts
+            mock_dmrg_mod.run.return_value = _mock_summary()
+            run_dmrg.run(run_dir)
+
+        mock_init.assert_called_once()
+        assert mock_dmrg_mod.run.call_args[0][0] is fresh
         assert mock_opts.n_sweeps == 10
 
 

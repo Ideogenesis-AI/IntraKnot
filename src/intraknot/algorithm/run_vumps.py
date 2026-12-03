@@ -40,7 +40,8 @@ over the cell as `energy_unit_cell`.
 
 Initialization
 --------------
-`alice.init_imps` builds a fresh cell. `[algorithm] init` selects how:
+`alice.init_imps` builds a fresh cell. `[algorithm] init` selects how,
+once it has been established that no live checkpoint is waiting:
 
     [algorithm]
     engine    = "vumps"
@@ -58,12 +59,13 @@ Initialization
 - `init = "ckpt"` loads the iMPS from `init_ckpt`, which defaults to
   `initial.ckpt` in the run directory, and begins a new iteration count
   from that state. A finite MPS checkpoint is rejected.
-- `init = "resume"` loads `main/vumps.ckpt` when a previous attempt was
-  killed mid-run, or `main/artifacts/state.ckpt` when a previous attempt
-  returned without converging. The remaining iteration budget is `n_iters`
-  minus the count stored in that file. A converged archive is left in
-  place. If neither file can be used, the attempt warns and builds a
-  random cell instead.
+- A `main/vumps.ckpt` left by an attempt that was killed mid-run is loaded
+  before `init` is consulted. The remaining iteration budget is `n_iters`
+  minus the count stored in that file.
+- `init = "resume"` loads `main/artifacts/state.ckpt` after a previous
+  attempt returned without converging, and the budget is reduced in the
+  same way. A converged archive is left in place. If no archive can be
+  used, the attempt warns and builds a random cell instead.
 
 `init_config` (or a list under the key `config`) is forwarded to
 `init_imps` as the per-site sector pattern. Omit it to let Alice pick a
@@ -849,7 +851,8 @@ def _initial_state(
         Unit-cell length.
     prior_checkpoint:
         Path returned by `_find_resume_checkpoint`, or `None`. It is
-        consulted when `init` is `"resume"`.
+        consulted when `init` is `"resume"` and no `main/vumps.ckpt` is
+        present.
 
     Returns
     -------
@@ -870,6 +873,16 @@ def _initial_state(
         exceeds `max_bond`.
     """
     strategy = cfg_algo.get("init", "product")
+    live = run_dir / "main" / "vumps.ckpt"
+    if live.is_file():
+        logger.info("Resuming from checkpoint: %s", live)
+        loaded = _load_summary(live, cell, opts.max_bond)
+        logger.info(
+            "  loaded %d iteration(s), energy=%.10g, converged=%s",
+            loaded.n_iters, loaded.energy, loaded.converged,
+        )
+        return loaded.state, loaded.n_iters, float(loaded.energy)
+
     if strategy == "resume":
         if prior_checkpoint is not None:
             logger.info("Resuming from checkpoint: %s", prior_checkpoint)

@@ -57,11 +57,10 @@ controls the initial bond dimension and random seed:
 
 DMRG checkpointing
 ------------------
-`checkpoint_dir` and `artifacts_dir` are both set to `main/` (Alice
->= 0.2.5 decouples the two, but there is no reason here to keep them apart),
-so every attempt of the same run shares one physical location instead of
-each attempt getting its own copy. Two kinds of resumable state can be left
-behind in `main/`:
+`checkpoint_dir` is `main/` and `artifacts_dir` is `main/artifacts/`,
+and every attempt of the run shares those two directories. Alice writes
+the per-sweep `dmrg.ckpt` into the first and the final `state.ckpt` into
+the second. Two kinds of resumable state can be left behind:
 
 - `dmrg.ckpt` — Alice's atomically-written per-sweep checkpoint. Present
   only if a prior attempt was killed or crashed mid-sweep (timeout, OOM,
@@ -74,12 +73,13 @@ behind in `main/`:
   exhausted), this is the resumable state, since `dmrg.ckpt` no longer
   exists in that case.
 
-`_find_resume_checkpoint` checks these two fixed locations directly (no
-scan across attempt directories is needed, since there is only one shared
-location). On resumption (`init = "resume"`), IntraKnot passes
-`summary.state` to `dmrg.run` as the initial MPS; the remaining sweep budget
-is reduced by `summary.n_sweeps` so the total sweep count stays consistent
-with the original target.
+`_find_resume_checkpoint` looks in these two locations. There is no scan
+of attempt directories, because every attempt writes to the same place.
+A `main/dmrg.ckpt` left by an attempt that was killed mid-sweep is loaded
+before `init` is consulted, and the remaining sweep budget is reduced by
+`summary.n_sweeps`. After a clean return that did not converge,
+`init = "resume"` loads `artifacts/state.ckpt`, and the sweep budget is
+reduced in the same way.
 
 Outputs
 -------
@@ -233,9 +233,9 @@ def _resolve_attempt_dir(run_dir: Path) -> Tuple[Path, str]:
 def _find_resume_checkpoint(run_dir: Path) -> Optional[Path]:
     """Return the checkpoint to resume from, or `None` for a fresh start.
 
-    `checkpoint_dir` and `artifacts_dir` are both set to `main/` (see `run`
-    below), so there is exactly one place to look for each kind of
-    resumable state rather than scanning `attempts/*`:
+    `checkpoint_dir` is `main/` and `artifacts_dir` is `main/artifacts/`
+    (see `run` below), so each kind of resumable state has a single
+    location rather than one copy under every attempt:
 
     - `main/dmrg.ckpt`, if a prior attempt crashed or was killed mid-sweep
       (Alice's atomic per-sweep write survives that).
@@ -353,13 +353,18 @@ def _init_mps(
 ) -> Tuple[MPS, int, Optional[float]]:
     """Initialize the MPS for a DMRG run.
 
-    Four strategies controlled by `cfg_algo["init"]`:
+    A `main/dmrg.ckpt` left by an attempt that was killed mid-sweep is
+    loaded before any of the strategies below. The sweep count stored in
+    it is returned so the caller can shorten `n_sweeps`.
+
+    When that file is absent, the strategy is taken from `cfg_algo["init"]`:
 
     - `"product"` — deterministic product state via `init_mps(..., bond_dim=1)`.
       Bond dimension grows during DMRG. Best paired with 2-site or CBE DMRG.
     - `"random"` — random MPS via `init_mps(..., bond_dim=max_bond)`.
-    - `"resume"` — load `summary.state` from `prior_checkpoint` and reduce
-      the sweep budget by the number of sweeps already completed.
+    - `"resume"` — load `summary.state` from `prior_checkpoint` (the
+      unconverged `artifacts/state.ckpt`) and reduce the sweep budget by
+      the number of sweeps already completed.
     - `"ckpt"` — load **only** the MPS state from an explicit checkpoint file,
       ignoring all other run metadata (sweep count, energies, convergence).
       The checkpoint path is read from `cfg_algo["init_ckpt"]`; if absent,
@@ -384,9 +389,9 @@ def _init_mps(
     L:
         Chain length.
     prior_checkpoint:
-        Path to the checkpoint to resume from (`main/dmrg.ckpt` or
-        `main/artifacts/state.ckpt`, see `_find_resume_checkpoint`), or
-        `None`.
+        Path of an unconverged `main/artifacts/state.ckpt`, as returned by
+        `_find_resume_checkpoint`, or `None`. Consulted only for
+        `init = "resume"`, and only when `main/dmrg.ckpt` is absent.
     run_dir:
         Root of the run directory; used to resolve the default `initial.ckpt`
         path when `init = "ckpt"` and no explicit `init_ckpt` is configured.
@@ -410,6 +415,18 @@ def _init_mps(
     init_strategy = cfg_algo.get("init", "random")
     bond_dim = cfg_algo.get("max_bond", 32)
     seed = cfg_algo.get("seed", 42)
+
+    live = run_dir / "main" / "dmrg.ckpt"
+    if live.is_file():
+        logger.info("Resuming from checkpoint: %s", live)
+        prev = dmrg.Summary.load(live)
+        mps = prev.state
+        mps.canonical(0)
+        logger.info(
+            "  loaded %d sweeps, energy=%.10g, converged=%s",
+            prev.n_sweeps, prev.energy, prev.converged,
+        )
+        return mps, prev.n_sweeps, prev.energy
 
     if init_strategy == "ckpt":
         raw = cfg_algo.get("init_ckpt", None)

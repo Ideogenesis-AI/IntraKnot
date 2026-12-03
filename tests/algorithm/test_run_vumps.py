@@ -418,6 +418,120 @@ class TestRun:
         assert status.restartable is True
         assert not (run_dir / "main" / ".vumps.lock").exists()
 
+    def test_live_checkpoint_outranks_product_init(self, tmp_path):
+        from intraknot.algorithm import run_vumps
+
+        run_dir = tmp_path / "run"
+        _write_config(run_dir)
+        live = run_dir / "main" / "vumps.ckpt"
+        live.parent.mkdir(parents=True)
+        live.write_bytes(b"live")
+        _Archive.loaded = _loaded([-0.30, -0.40])
+        options = _options(n_iters=5)
+        summary = _summary(converged=True, n_iters=1)
+        summary.energies = [-0.44]
+        summary.gradients = [1e-10]
+        summary.discarded_weights = [1e-9]
+
+        with (
+            patch.object(run_vumps, "alice") as mock_alice,
+            patch.object(run_vumps, "logging") as mock_logging,
+            patch.object(run_vumps, "build_interaction",
+                         return_value=([], MagicMock(), SimpleNamespace(L=4))),
+            patch.object(run_vumps, "build_ihamiltonian", return_value=MagicMock()),
+            patch.object(run_vumps, "init_imps") as mock_init,
+            patch.object(run_vumps, "iMPS", _Cell),
+            patch.object(run_vumps.vumps.Options, "from_toml", return_value=options),
+            patch.object(run_vumps.vumps, "run", return_value=summary) as mock_run,
+            patch.object(run_vumps.vumps, "Summary", _Archive),
+        ):
+            mock_alice.__version__ = "0.0.0"
+            mock_logging.INFO = 20
+            mock_logging.getLogger.return_value.handlers = []
+            run_vumps.run(run_dir)
+
+        mock_init.assert_not_called()
+        assert mock_run.call_args[0][0] is _Archive.loaded.state
+        assert options.n_iters == 3
+        with (run_dir / "main" / "conv.csv").open(newline="") as handle:
+            rows = list(csv.DictReader(handle))
+        assert [row["iteration"] for row in rows] == ["3"]
+        assert rows[0]["delta_energy"] == "4.000000e-02"
+        info = json.loads(
+            (run_dir / "main" / "attempts" / "attempt_01" / "info.json").read_text()
+        )
+        assert info["n_iters"] == 3
+        assert info["attempt_n_iters"] == 1
+
+    def test_unreadable_live_checkpoint_does_not_build_a_cell(self, tmp_path):
+        from intraknot.algorithm import run_vumps
+
+        run_dir = tmp_path / "run"
+        _write_config(run_dir)
+        live = run_dir / "main" / "vumps.ckpt"
+        live.parent.mkdir(parents=True)
+        live.write_bytes(b"truncated")
+        _Archive.loaded = None
+
+        with (
+            patch.object(run_vumps, "alice") as mock_alice,
+            patch.object(run_vumps, "logging") as mock_logging,
+            patch.object(run_vumps, "build_interaction",
+                         return_value=([], MagicMock(), SimpleNamespace(L=4))),
+            patch.object(run_vumps, "build_ihamiltonian", return_value=MagicMock()),
+            patch.object(run_vumps, "init_imps") as mock_init,
+            patch.object(run_vumps, "iMPS", _Cell),
+            patch.object(run_vumps.vumps.Options, "from_toml", return_value=_options()),
+            patch.object(run_vumps.vumps, "run") as mock_run,
+            patch.object(run_vumps.vumps, "Summary", _Archive),
+        ):
+            mock_alice.__version__ = "0.0.0"
+            mock_logging.INFO = 20
+            mock_logging.getLogger.return_value.handlers = []
+            with pytest.raises(SystemExit):
+                run_vumps.run(run_dir)
+
+        mock_init.assert_not_called()
+        mock_run.assert_not_called()
+        status = read_status(run_dir / "main" / "status.json")
+        assert status.state == RunState.INVALID
+        assert status.reason == FailureReason.CHECKPOINT_INCOMPATIBLE
+        assert status.restartable is False
+
+    def test_product_init_ignores_an_unconverged_archive(self, tmp_path):
+        from intraknot.algorithm import run_vumps
+
+        run_dir = tmp_path / "run"
+        _write_config(run_dir)
+        archived = run_dir / "main" / "artifacts" / "state.ckpt"
+        archived.parent.mkdir(parents=True)
+        archived.write_bytes(b"archived")
+        _Archive.loaded = _loaded([-0.30, -0.40])
+        options = _options(n_iters=5)
+        fresh = _Cell()
+
+        with (
+            patch.object(run_vumps, "alice") as mock_alice,
+            patch.object(run_vumps, "logging") as mock_logging,
+            patch.object(run_vumps, "build_interaction",
+                         return_value=([], MagicMock(), SimpleNamespace(L=4))),
+            patch.object(run_vumps, "build_ihamiltonian", return_value=MagicMock()),
+            patch.object(run_vumps, "load_space", return_value=(MagicMock(), {})),
+            patch.object(run_vumps, "init_imps", return_value=fresh) as mock_init,
+            patch.object(run_vumps, "iMPS", _Cell),
+            patch.object(run_vumps.vumps.Options, "from_toml", return_value=options),
+            patch.object(run_vumps.vumps, "run", return_value=_summary()) as mock_run,
+            patch.object(run_vumps.vumps, "Summary", _Archive),
+        ):
+            mock_alice.__version__ = "0.0.0"
+            mock_logging.INFO = 20
+            mock_logging.getLogger.return_value.handlers = []
+            run_vumps.run(run_dir)
+
+        mock_init.assert_called_once()
+        assert mock_run.call_args[0][0] is fresh
+        assert options.n_iters == 5
+
     def test_resume_reduces_the_budget_and_offsets_the_table(self, tmp_path):
         from intraknot.algorithm import run_vumps
 
