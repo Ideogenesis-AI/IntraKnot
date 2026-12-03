@@ -59,7 +59,7 @@ lint = [
 ]
 
 [tool.uv.sources]
-alice = { path = "../alice", editable = true }
+alice-net = { path = "../alice", editable = true }
 nicole = { path = "../nicole", editable = true }
 
 [tool.pytest.ini_options]
