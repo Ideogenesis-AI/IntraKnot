@@ -34,8 +34,8 @@ classifiers = [
   "Topic :: Scientific/Engineering :: Physics",
 ]
 dependencies = [
-  "alice-net>=0.2.6",
-  "nicole>=0.3.7",
+  "alice-net>=0.4.2",
+  "nicole>=0.4.2",
   "numpy>=2.0",
   "torch>=2.5",
   "pyyaml>=6.0",
