@@ -15,7 +15,7 @@ The key rule is: **same scientific definition → new attempt; changed scientifi
 ```
 campaign   a scientific group or parameter study
 run        one simulation case, usually one parameter point
-main       the primary calculation of a run (e.g. DMRG ground-state search, XTRG cooling schedule)
+main       the primary calculation of a run (e.g. DMRG or VUMPS ground-state search, XTRG cooling)
 attempt    one execution try of main; new attempts are created on failure
 exec job   a follow-up computation on a completed run (measurements, analysis, etc.)
 ```
@@ -37,8 +37,9 @@ intraknot/
 │       ├── discover.py      # cluster hardware discovery (sinfo)
 │       ├── tui.py           # interactive campaign dashboard
 │       └── algorithm/
-│           ├── run_dmrg.py  # IntraKnot-aware DMRG runner
-│           └── run_xtrg.py  # IntraKnot-aware XTRG runner
+│           ├── run_dmrg.py   # IntraKnot-aware DMRG runner
+│           ├── run_vumps.py  # IntraKnot-aware VUMPS runner
+│           └── run_xtrg.py   # IntraKnot-aware XTRG runner
 ├── configs/                 # machine, path, and scheduler settings
 ├── campaigns/               # scientific groupings and run indexes
 ├── runs/                    # actual simulation cases
@@ -117,6 +118,7 @@ campaigns/heisenberg_dmrg_chi_scan/
 ├── notes.md
 └── algorithm/
     ├── run_dmrg.py     # bundled runners, copied from src/intraknot/algorithm/
+    ├── run_vumps.py
     ├── run_xtrg.py
     └── <any>.py        # custom exec scripts placed here are auto-discovered
 ```
@@ -147,6 +149,7 @@ runs/heis_L64_chi128_g1.0/
 ├── slurm.toml           # TOML: Slurm resources (copied from campaign; edit before submit)
 ├── algorithm/
 │   ├── run_dmrg.py      # runners, copied from campaign/algorithm/
+│   ├── run_vumps.py
 │   ├── run_xtrg.py      # the one matching [algorithm] engine is executed
 │   └── <any>.py         # exec scripts promoted here on first use
 ├── main/
@@ -155,12 +158,13 @@ runs/heis_L64_chi128_g1.0/
 │   ├── status.json      # primary job state
 │   ├── logs/            # Slurm stdout/stderr for the primary job
 │   ├── current -> attempts/attempt_01
-│   ├── dmrg.ckpt        # DMRG: live per-sweep checkpoint, shared checkpoint_dir
-│   ├── xtrg.ckpt        # XTRG: live density-matrix checkpoint, shared checkpoint_dir
+│   ├── dmrg.ckpt        # DMRG: live per-sweep checkpoint; removed on a clean return
+│   ├── vumps.ckpt       # VUMPS: live per-iteration checkpoint; removed on a clean return
+│   ├── xtrg.ckpt        # XTRG: live density-matrix checkpoint; removed on success
 │   ├── thermal.ckpt     # XTRG: beta / log Z / discarded-weight history, shared
-│   ├── conv.csv         # DMRG: per-sweep diagnostics, accumulated across ALL attempts
+│   ├── conv.csv         # DMRG sweeps or VUMPS iterations, accumulated across attempts
 │   ├── artifacts/       # shared artifacts_dir
-│   │   ├── state.ckpt       # DMRG: final archived state (overwritten each attempt)
+│   │   ├── state.ckpt       # DMRG and VUMPS: final state (overwritten each clean return)
 │   │   └── step_XX.ckpt     # XTRG: per-step archives (accumulated, one file per step)
 │   └── attempts/
 │       └── attempt_01/
@@ -178,6 +182,8 @@ runs/heis_L64_chi128_g1.0/
 ```
 
 `config.toml` is the source of truth for the scientific configuration of a run and must not be silently modified after the run is created. `slurm.toml` is the source of truth for Slurm resource requests; edit it before submitting if a particular run needs non-default resources.
+
+`main/.vumps.lock` is an exclusive lock held for the duration of a VUMPS attempt and removed when that attempt returns. A second launch that finds the lock held exits without replacing the status of the attempt already running. An unexpected kill can leave the empty file in place; the lock itself is released with the process, so the following launch can acquire it.
 
 ### Run scientific config (`config.toml`)
 
@@ -222,15 +228,15 @@ failed   execution failed; may be retryable with a new attempt
 invalid  parameters or inputs are wrong; do not retry unchanged
 ```
 
-Common tensor-network-specific failure reasons: `timeout`, `out_of_memory`, `nan_detected`, `not_converged` (DMRG), `not_finished` (XTRG), `max_sweeps_reached`, `bad_parameters`, `checkpoint_missing`, `checkpoint_incompatible`, `scheduler_failure`.
+Common tensor-network-specific failure reasons: `timeout`, `out_of_memory`, `nan_detected`, `not_converged` (DMRG and VUMPS), `not_finished` (XTRG), `max_sweeps_reached`, `bad_parameters`, `checkpoint_missing`, `checkpoint_incompatible`, `scheduler_failure`.
 
 ### Restart policy
 
 | Situation | Action |
 |---|---|
-| Timeout, OOM, node failure, preemption | New attempt in the same `main/` |
-| Not converged — more sweeps needed (DMRG) | New attempt (resumes from last checkpoint) |
-| Not finished — schedule interrupted (XTRG) | New attempt (resumes from last checkpoint) |
+| Timeout, OOM, node failure, preemption | New attempt in the same `main/`. A DMRG or VUMPS attempt killed mid-run is resumed from `dmrg.ckpt` or `vumps.ckpt` before `init` is consulted; XTRG continues from `xtrg.ckpt`. |
+| Not converged (DMRG or VUMPS) | New attempt. A clean return leaves `artifacts/state.ckpt`, and continuing from that archive requires `init = "resume"`. |
+| Not finished (XTRG) | New attempt, continuing from the highest archived step at or below `n_steps`. |
 | Changed Hamiltonian, lattice size, bond dimension, algorithm | New run in the same campaign |
 | Bug fix that changes scientific results | New run |
 | Wrong `config.toml` | Mark run as `invalid`; create corrected run |
@@ -318,7 +324,7 @@ iknot resume campaign --id heisenberg_dmrg_chi_scan
 iknot status heis_L64_chi128_g1.0
 ```
 
-Prints primary job state, current attempt, and engine-specific observables (energy and convergence for DMRG, finished-schedule status for XTRG), plus a summary line for each exec job slot found under `exec/`.
+Prints the primary job state, the current attempt, and the scalars recorded in that attempt's `info.json`: the energy and whether the calculation converged, together with the unit-cell energy and the gradient when the engine is VUMPS. An XTRG run reports whether the cooling schedule finished. Each exec-job slot under `exec/` is summarized on its own line.
 
 ### Monitor campaigns (TUI)
 

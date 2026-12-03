@@ -114,17 +114,17 @@ Exec jobs:
 
 | Reason | Retryable | Description |
 |---|---|---|
-| `converged` | — | Success (DMRG only). DMRG converged to the ground state within its convergence tolerance. |
-| `not_converged` | yes | Failure (DMRG only). Sweep loop finished without meeting the convergence threshold; resume to continue sweeping from the last checkpoint. |
+| `converged` | — | Success (DMRG and VUMPS). The ground-state search met its convergence tolerance: the energy change, for DMRG, or the gradient norm, for VUMPS. |
+| `not_converged` | yes | Failure (DMRG and VUMPS). The sweep or iteration budget was exhausted before that tolerance was met. A clean return removes the live checkpoint and leaves `main/artifacts/state.ckpt`; continuing from the archive requires `init = "resume"`. |
 | `finished` | — | Success (XTRG only). XTRG completed its fixed cooling schedule (`n_steps` doublings). Does not imply numerical convergence — XTRG has no convergence criterion. |
 | `not_finished` | yes | Failure (XTRG only, currently unreachable). Reserved for a schedule that ends without completing all `n_steps`; resume to continue cooling from the last checkpoint. |
 | `max_sweeps_reached` | no | DMRG-specific: sweep budget exhausted before convergence. Does not apply to XTRG. |
-| `timeout` | yes | Job exceeded the requested walltime. Resuming continues from the last checkpoint for both DMRG (`main/dmrg.ckpt` or `main/artifacts/state.ckpt`) and XTRG (`main/xtrg.ckpt` + `main/thermal.ckpt`). |
+| `timeout` | yes | Job exceeded the requested walltime. A DMRG or VUMPS attempt killed mid-run leaves `main/dmrg.ckpt` or `main/vumps.ckpt`, which the next launch loads before consulting `init`. XTRG continues from `main/xtrg.ckpt` together with `main/thermal.ckpt`. |
 | `out_of_memory` | yes | Job was killed by the out-of-memory handler. Resuming continues from the last checkpoint, as for `timeout`. |
-| `nan_detected` | no | Numerical instability during the sweep (DMRG) or cooling step (XTRG). |
+| `nan_detected` | no | Numerical instability during a DMRG sweep, a VUMPS iteration, or an XTRG cooling step. |
 | `bad_parameters` | no | Configuration values rejected by the runner. |
-| `checkpoint_missing` | yes | Expected restart checkpoint was not found. XTRG reports it as `invalid` and not restartable when `resume_from_step` names an unarchived step, since retrying unchanged would fail the same way. |
-| `checkpoint_incompatible` | no | Saved checkpoint is incompatible with the current code, or (XTRG) with the current `config.toml`: `main/thermal.ckpt` disagrees with the state being resumed from, was built with a different `tau_0`, or stops past `n_steps`. |
+| `checkpoint_missing` | yes | The expected restart checkpoint was not found. XTRG records the attempt as `invalid` and not restartable when `resume_from_step` names a step that was never archived, and VUMPS does the same when `init = "ckpt"` names a file that is not present. Resubmitting the configuration unchanged would fail in the same way. |
+| `checkpoint_incompatible` | no | The saved checkpoint cannot be continued under the current configuration. For VUMPS, the state is not an iMPS of this unit cell within `max_bond`, or the series recorded in the file disagree with `n_iters`. For XTRG, `main/thermal.ckpt` disagrees with the state being resumed, was built at a different `tau_0`, or extends past `n_steps`. |
 | `linear_algebra_error` | no | Low-level linear algebra routine failed. |
 | `scheduler_failure` | yes | Slurm node failure or preemption. Resuming continues from the last checkpoint, as for `timeout`. |
 
