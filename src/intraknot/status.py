@@ -85,8 +85,8 @@ RETRYABLE_REASONS: frozenset[FailureReason] = frozenset({
     FailureReason.OUT_OF_MEMORY,
     FailureReason.SCHEDULER_FAILURE,
     FailureReason.CHECKPOINT_MISSING,
-    # NOT_CONVERGED is retryable: the run can continue sweeping from its last
-    # checkpoint until convergence is reached.
+    # NOT_CONVERGED is retryable: the run can continue from its last
+    # checkpoint (DMRG sweeps or VUMPS iterations) until convergence.
     FailureReason.NOT_CONVERGED,
     # NOT_FINISHED is retryable: the run can continue its cooling schedule
     # from its last checkpoint (XTRG's xtrg.ckpt + thermal.ckpt).

@@ -1671,6 +1671,15 @@ def cmd_status(run_id: str, runs_root: str) -> None:
                     finished = info.get("finished")
                     if energy is not None:
                         click.echo(f"Energy          : {energy:.10f}")
+                    per_cell = info.get("energy_unit_cell")
+                    if per_cell is not None:
+                        # VUMPS reports an energy per site. The unit-cell
+                        # total is recorded beside it so a finite-system
+                        # energy is not read into the per-site number.
+                        click.echo(f"Energy / cell   : {per_cell:.10f}")
+                    gradient = info.get("gradient")
+                    if gradient is not None:
+                        click.echo(f"Gradient        : {gradient:.4e}")
                     if converged is not None:
                         click.echo(f"Converged       : {converged}")
                     elif finished is not None:
