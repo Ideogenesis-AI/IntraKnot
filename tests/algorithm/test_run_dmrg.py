@@ -1075,6 +1075,21 @@ class TestRunExceptionMapping:
         assert main_calls[-1][1].reason == FailureReason.OUT_OF_MEMORY
         assert main_calls[-1][1].restartable is True
 
+    def test_torch_out_of_memory_is_restartable(self, tmp_path):
+        import torch
+
+        from intraknot.status import FailureReason, RunState
+
+        run_dir = tmp_path / "run"
+        run_dir.mkdir()
+        _write_config_toml(run_dir)
+        calls = self._run_with_side_effect(run_dir, torch.OutOfMemoryError("oom"))
+
+        main_calls = [(p, s) for p, s in calls if "attempt" not in str(p)]
+        assert main_calls[-1][1].state == RunState.FAILED
+        assert main_calls[-1][1].reason == FailureReason.OUT_OF_MEMORY
+        assert main_calls[-1][1].restartable is True
+
     def test_unknown_exception_stays_restartable(self, tmp_path):
         """An unrecognized failure may be transient, so retrying is allowed."""
         from intraknot.status import FailureReason, RunState

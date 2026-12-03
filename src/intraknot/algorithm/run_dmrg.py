@@ -143,6 +143,8 @@ try:
         FailureReason,
         MainStatus,
         RunState,
+        classify_runtime_failure,
+        runtime_failure_log,
         write_status,
     )
 except ImportError:
@@ -162,6 +164,8 @@ except ImportError:
         FailureReason,
         MainStatus,
         RunState,
+        classify_runtime_failure,
+        runtime_failure_log,
         write_status,
     )
 
@@ -730,28 +734,16 @@ def run(run_dir: Path) -> None:
             end_reason = FailureReason.NOT_CONVERGED
             restartable = True
 
+    # _EngineMismatch is a ValueError and has to be handled before
+    # classify_runtime_failure, which would log it as a bad configuration.
     except _EngineMismatch:
         logger.exception("Engine mismatch: wrong runner dispatched")
         end_state = RunState.INVALID
         end_reason = FailureReason.BAD_PARAMETERS
         restartable = False
-    except MemoryError:
-        logger.exception("Out of memory")
-        end_reason = FailureReason.OUT_OF_MEMORY
-        restartable = True
-    except (FileNotFoundError, KeyError, TypeError, ValueError, NotImplementedError):
-        logger.exception("Invalid DMRG configuration")
-        end_state = RunState.INVALID
-        end_reason = FailureReason.BAD_PARAMETERS
-        restartable = False
-    except RuntimeError:
-        logger.exception("DMRG numerical failure")
-        end_reason = FailureReason.LINEAR_ALGEBRA_ERROR
-        restartable = False
-    except Exception:
-        logger.exception("Unhandled exception during DMRG")
-        end_reason = FailureReason.SCHEDULER_FAILURE
-        restartable = True
+    except Exception as exc:
+        end_state, end_reason, restartable = classify_runtime_failure(exc)
+        logger.exception(runtime_failure_log(end_reason, "DMRG"))
 
     ended_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
