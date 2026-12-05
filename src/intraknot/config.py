@@ -117,7 +117,7 @@ class SlurmJobConfig:
     ntasks: int = 1
     nodes: int = 1
     cpus_per_task: int = 8
-    threads_per_core: int = 0
+    threads_per_core: int = 1
     gres: str = ""
 
 
@@ -364,6 +364,7 @@ def load_slurm_toml(path: Path) -> SlurmTomlConfig:
             ntasks=int(d.get("ntasks", _defaults.ntasks)),
             nodes=int(d.get("nodes", _defaults.nodes)),
             cpus_per_task=int(d.get("cpus_per_task", _defaults.cpus_per_task)),
+            threads_per_core=int(d.get("threads_per_core", _defaults.threads_per_core)),
             gres=d.get("gres", _defaults.gres),
         )
 

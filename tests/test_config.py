@@ -566,3 +566,13 @@ class TestSlurmJobConfigGres:
         )
         script = write_slurm_script(run_dir, make_machine(), "run01")
         assert "--gres=gpu:a100:1" in script.read_text()
+
+
+@pytest.mark.parametrize("value, expected", [(None, 1), (0, 0), (2, 2)])
+def test_threads_per_core_in_both_sections(tmp_path, value, expected):
+    path = tmp_path / "slurm.toml"
+    setting = "" if value is None else f"threads_per_core = {value}\n"
+    path.write_text(f"[main]\n{setting}[exec]\n{setting}")
+    cfg = load_slurm_toml(path)
+    assert cfg.main.threads_per_core == expected
+    assert cfg.exec_.threads_per_core == expected
