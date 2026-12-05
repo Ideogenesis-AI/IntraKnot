@@ -1448,8 +1448,9 @@ def run_exec(
     3. The intraknot package
 
     A Slurm script is written to exec/<script_name>/submit.slurm using the
-    [exec] section of the run's slurm.toml, then submitted via sbatch (or
-    run directly with --local).
+    [basic] and [exec] sections of the machine `slurm.toml`. Select the
+    directory with `--machine`. The script is submitted via sbatch or run
+    directly with `--local`.
 
     With --delete, removes the exec slot (exec/<script_name>/, including logs
     and status.json) and the promoted script (algorithm/<script_name>.py)
@@ -1502,8 +1503,9 @@ def run_exec(
         sys.exit(1)
 
     try:
+        slurm = machine.load_exec_slurm()
         slot = prepare_exec(run_dir, script_name, campaign_dir)
-        script = write_exec_slurm_script(run_dir, script_name, machine)
+        script = write_exec_slurm_script(run_dir, script_name, machine, slurm=slurm)
         click.echo(f"Wrote exec Slurm script: {script}")
 
         if local:

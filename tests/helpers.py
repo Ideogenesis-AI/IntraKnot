@@ -49,7 +49,7 @@ from intraknot.status import (
 @pytest.fixture()
 def machine() -> MachineConfig:
     """A `MachineConfig` with the `uv run` Python command."""
-    return MachineConfig(paths=PathsConfig(command="uv run"))
+    return MachineConfig(configs_dir=Path("configs"), paths=PathsConfig(command="uv run"))
 
 
 # ---------------------------------------------------------------------------
@@ -58,7 +58,7 @@ def machine() -> MachineConfig:
 
 def make_machine(command: str = "uv run") -> MachineConfig:
     """Return a `MachineConfig` with `command` as the Python command."""
-    return MachineConfig(paths=PathsConfig(command=command))
+    return MachineConfig(configs_dir=Path("configs"), paths=PathsConfig(command=command))
 
 
 def write_slurm_toml(dest: Path, **overrides) -> None:

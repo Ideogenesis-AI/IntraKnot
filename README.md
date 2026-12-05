@@ -61,7 +61,7 @@ configs/
 
 `iknot cluster sync` additionally writes `configs/cluster.yaml` with the discovered partition and node-hardware information.
 
-`configs/slurm.toml` is the **master Slurm template**. It is copied verbatim to each campaign when `iknot campaign create` is run, and from there to each run when `iknot run create` is run. Users edit the campaign copy for campaign-wide settings (e.g. walltime for a given bond dimension), or the run copy for a single-run override. No merging happens — the copy in the run directory is what gets submitted.
+`configs/slurm.toml` is the **master Slurm template**. It is copied verbatim to each campaign when `iknot campaign create` is run, and from there to each run when `iknot run create` is run. Users edit the campaign copy for campaign-wide settings (e.g. walltime for a given bond dimension), or the run copy for a single-run override. Single-run submit and resume read the run copy. Exec reads only the machine copy selected by `--machine` (default `./configs`), even with `--local`.
 
 Example `slurm.toml` (after editing the campaign copy):
 
@@ -92,7 +92,7 @@ cpus_per_task = 8
 
 Fields marked `"_init_"` in the template (`account`, `partition`, `constraint`) have no meaningful default and must be edited before submitting any job. Optional fields (`mail_type`, `mail_user`) can be left as `""` to suppress the corresponding `#SBATCH` directive entirely.
 
-`[basic]` carries fields shared by every job in the run (account, mail). `[main]` controls resources for the primary job; `[exec]` controls resources for all exec follow-up jobs. Optional fields (`constraint`, `mail_type`, `mail_user`) are only emitted as `#SBATCH` directives when non-empty.
+`[basic]` carries the account and notification settings in the selected file. `[main]` controls resources for the primary job. The machine’s `[exec]` controls resources for all exec follow-up jobs. Optional fields (`constraint`, `mail_type`, `mail_user`) are only emitted as `#SBATCH` directives when non-empty.
 
 Example `paths.toml`:
 
@@ -181,7 +181,7 @@ runs/heis_L64_chi128_g1.0/
         └── <outputs>
 ```
 
-`config.toml` is the source of truth for the scientific configuration of a run and must not be silently modified after the run is created. `slurm.toml` is the source of truth for Slurm resource requests; edit it before submitting if a particular run needs non-default resources.
+`config.toml` is the source of truth for the scientific configuration of a run and must not be silently modified after the run is created. `slurm.toml` controls single-run main resource requests. Edit it before submitting if a particular run needs non-default resources.
 
 `main/.vumps.lock` is an exclusive lock held for the duration of a VUMPS attempt and removed when that attempt returns. A second launch that finds the lock held exits without replacing the status of the attempt already running. An unexpected kill can leave the empty file in place; the lock itself is released with the process, so the following launch can acquire it.
 
@@ -295,10 +295,10 @@ iknot run submit heis_L64_chi128_g1.0
 Once a primary job has completed, follow-up computations are launched with `iknot run exec`. These can be arbitrary Python scripts — measurements, entanglement spectra, structure factors, diagnostics — placed in `campaigns/<id>/algorithm/` and named anything.
 
 ```bash
-# Submit an exec job (uses [exec] section of slurm.toml for resources)
+# Submit an exec job (uses [basic] and [exec] from ./configs/slurm.toml)
 iknot run exec compute_sf heis_L64_chi128_g1.0
 
-# Run locally without Slurm
+# Run with bash using the machine Slurm settings
 iknot run exec compute_sf heis_L64_chi128_g1.0 --local
 
 # Pin to a specific attempt (only effective with --local; default: uses main/current)

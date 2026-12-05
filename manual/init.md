@@ -56,9 +56,11 @@ The master Slurm template. Contains three sections:
 
 - `[basic]` — account and email notification settings shared by all jobs.
 - `[main]` — resource request for primary (e.g. DMRG ground-state) jobs: partition, constraint, walltime, memory, node and CPU count.
-- `[exec]` — resource request for follow-up exec jobs, which are typically lighter than the primary calculation.
+- `[exec]` — follow-up resources read directly from the machine file.
 
-This file is copied verbatim to each campaign on `iknot campaign create`, and from there to each run on `iknot run create`. Edit the campaign copy for campaign-wide settings and the run copy for single-run overrides. No automatic merging happens between the copies; the file in the run directory is what gets submitted.
+Both job sections default to `threads_per_core = 1`. Set it to `0` to omit the directive and use the scheduler default.
+
+This file is copied verbatim to each campaign on `iknot campaign create`, and from there to each run on `iknot run create`. Edit the campaign copy for campaign-wide settings and the run copy for single-run overrides. Single-run submit and resume read the run copy. Exec reads only the machine copy selected by `--machine` (default `./configs`), even with `--local`.
 
 Fields marked `_init_` must be set before any job is submitted.
 

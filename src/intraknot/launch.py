@@ -1391,10 +1391,12 @@ def write_exec_slurm_script(
     run_dir: Path,
     script_name: str,
     machine: MachineConfig,
+    *,
+    slurm: SlurmTomlConfig | None = None,
 ) -> Path:
     """Render and write `exec/<script_name>/submit.slurm`.
 
-    Uses the `[exec]` section of `run_dir/slurm.toml` for resource settings.
+    Uses the machine's `[basic]` and `[exec]` Slurm settings.
 
     Parameters
     ----------
@@ -1403,18 +1405,30 @@ def write_exec_slurm_script(
     script_name:
         Script filename without the `.py` extension.
     machine:
-        Machine configuration supplying the Python command.
+        Machine directory, launcher, and scratch settings.
+    slurm:
+        Validated machine settings. If omitted, load them from the machine directory.
 
     Returns
     -------
     Path
         Path to the written `submit.slurm` file.
+
+    Raises
+    ------
+    FileNotFoundError
+        If loading machine settings and slurm.toml is missing.
+    ValueError
+        If loading machine settings and they are invalid or uninitialized.
     """
     run_dir = run_dir.resolve()
     run_id = run_dir.name
 
-    slurm = load_slurm_toml(run_dir / "slurm.toml")
-    script = _build_exec_script(run_dir, script_name, slurm, machine.paths.command, run_id, machine.paths.scratch_node)
+    if slurm is None:
+        slurm = machine.load_exec_slurm()
+    script = _build_exec_script(
+        run_dir, script_name, slurm, machine.paths.command, run_id, machine.paths.scratch_node
+    )
 
     out = run_dir / "exec" / script_name / "submit.slurm"
     out.parent.mkdir(parents=True, exist_ok=True)
