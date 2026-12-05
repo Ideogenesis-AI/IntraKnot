@@ -364,16 +364,16 @@ The `restartable` flag is set by the algorithm runner script. It is `true` only 
 
 | `reason` | Retryable | Notes |
 |---|---|---|
-| `timeout` | yes | Job ran out of walltime; extend via `slurm.toml` if needed. Resuming continues from the last checkpoint (DMRG's `main/dmrg.ckpt`, or XTRG's `main/xtrg.ckpt` + `main/thermal.ckpt`), not a restart from scratch. |
+| `timeout` | yes | The job ran out of walltime; extend it in `slurm.toml` if a longer attempt is warranted. A DMRG or VUMPS attempt killed mid-run leaves `main/dmrg.ckpt` or `main/vumps.ckpt`, which the next launch loads before consulting `init`. XTRG continues from `main/xtrg.ckpt` together with `main/thermal.ckpt`. |
 | `out_of_memory` | yes | Job was killed by the OOM killer; increase `mem` in `slurm.toml` if needed. Resuming continues from the last checkpoint, as for `timeout`. |
 | `scheduler_failure` | yes | Slurm node failure or preemption; resuming continues from the last checkpoint, as for `timeout`. |
-| `checkpoint_missing` | yes | Expected checkpoint not found; retry from scratch or earlier checkpoint. |
-| `not_converged` | yes | DMRG-specific: sweep loop finished without meeting the convergence threshold; resume to continue sweeping from the last checkpoint. |
+| `checkpoint_missing` | yes | The expected checkpoint was not found. XTRG and VUMPS record the attempt as `invalid` and not restartable when the named file was never written, since resubmitting the same configuration would fail again. |
+| `not_converged` | yes | DMRG or VUMPS exhausted its sweep or iteration budget before meeting the convergence tolerance. A clean return leaves `main/artifacts/state.ckpt`, and `init = "resume"` continues from that archive. |
 | `not_finished` | yes | XTRG-specific (currently unreachable): cooling schedule ended without completing all `n_steps`; resume to continue cooling from the last checkpoint. |
 | `max_sweeps_reached` | no | DMRG-specific: sweep budget exhausted; increase `max_sweeps` in `config.toml`. Does not apply to XTRG. |
 | `bad_parameters` | no | Configuration error; fix `config.toml` and create a new run instead. |
-| `checkpoint_incompatible` | no | Saved checkpoint is incompatible with the current code version, or (XTRG) with the current `config.toml` — a `tau_0` or step index disagreeing with `main/thermal.ckpt`; fix `config.toml` and submit again. |
-| `nan_detected` | no | Numerical instability; requires parameter changes. |
+| `checkpoint_incompatible` | no | The saved checkpoint cannot be continued: a VUMPS state that is not an iMPS of this cell, or an XTRG `thermal.ckpt` whose `tau_0` or step index disagrees with `config.toml`. Correct the checkpoint or the configuration before submitting again. |
+| `nan_detected` | no | Numerical instability during DMRG, VUMPS, or XTRG. The parameters have to be changed before another attempt is worth submitting. |
 | `linear_algebra_error` | no | Low-level linear algebra failure; requires investigation. |
 
 ---

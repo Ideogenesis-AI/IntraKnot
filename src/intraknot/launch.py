@@ -643,6 +643,23 @@ _ALGORITHM_DEFAULT_BLOCKS: Dict[str, str] = {
         "expand_alpha  = 16\n"
         "save_artifacts = true\n"
     ),
+    "vumps": (
+        "[algorithm]\n"
+        "engine        = \"vumps\"\n"
+        "scheme        = \"2s\"    # '1s', '2s', or '1sp'\n"
+        "n_iters       = 20\n"
+        "max_bond      = 64\n"
+        "grad_tol      = 1.0e-8\n"
+        "davidson_tol  = 1.0e-10   # must stay below grad_tol\n"
+        "trunc_thresh  = 1.0e-15\n"
+        "env_tol       = 1.0e-8\n"
+        "env_maxiter   = 500\n"
+        "init          = \"product\"  # 'product', 'random', 'resume', or 'ckpt'\n"
+        "seed          = 42\n"
+        "expand_k      = 8\n"
+        "expand_alpha  = 16\n"
+        "# env_cache_dir = \"/tmp/...\"  # literal path; shell variables are rejected\n"
+    ),
 }
 
 
@@ -670,15 +687,29 @@ def _defaults_toml_text(algorithm: str) -> str:
         raise ValueError(
             f"No defaults template for algorithm {algorithm!r}. Known: {known}."
         )
+    if algorithm == "vumps":
+        # lx counts sites in the repeated cell. IBC keeps the bond that
+        # leaves the last site and enters the next copy of the cell.
+        geometry = (
+            "[geometry]\n"
+            "lattice = \"_init_\"\n"
+            "lx      = 0          # sites in the repeated unit cell\n"
+            "bcx     = \"IBC\"\n"
+            "n2x     = true\n\n"
+        )
+    else:
+        geometry = (
+            "[geometry]\n"
+            "lattice = \"_init_\"\n"
+            "lx      = 0\n"
+            "bcx     = \"OBC\"\n"
+            "n2x     = true\n\n"
+        )
     return (
         "# Campaign-level default settings.\n"
         "# Values here are inherited by all runs and can be overridden per-run.\n"
         "# The [algorithm] engine key selects which runner executes each run.\n\n"
-        "[geometry]\n"
-        "lattice = \"_init_\"\n"
-        "lx      = 0\n"
-        "bcx     = \"OBC\"\n"
-        "n2x     = true\n\n"
+        f"{geometry}"
         "[model]\n"
         "category = \"_init_\"  # 'bosonic', 'fermionic', or 'conductor'\n"
         "label    = \"_init_\"\n"

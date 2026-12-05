@@ -112,6 +112,7 @@ runs/<RUN_ID>/
 ├── initial.ckpt            # symlink → campaigns/<id>/initial.ckpt (only when init="ckpt")
 ├── algorithm/
 │   ├── run_dmrg.py         # runner scripts (copied from campaign)
+│   ├── run_vumps.py
 │   └── run_xtrg.py         # the one matching [algorithm] engine is executed
 └── main/
     ├── status.json         # initial state: {"state": "pending", ...}
@@ -121,20 +122,51 @@ runs/<RUN_ID>/
 
 **`config.toml`** is the run's scientific configuration. It is produced by merging the campaign's `defaults.toml` with any per-run overrides: run-level keys take precedence over campaign defaults at every section (`[geometry]`, `[model]`, `[algorithm]`, `[plugin]`). Edit `config.toml` after the run is created to set parameter values that differ from the campaign baseline — for example, to vary the bond dimension `chi` across the parameter study.
 
-#### MPS initialisation strategies
+#### Initial state
 
-The `[algorithm]` section's `init` key controls how the initial MPS is constructed at the start of the first DMRG attempt:
+DMRG and VUMPS build the starting state by one protocol. XTRG does not take part in it; what it does instead is described in XTRG specialties, after the notes that belong only to DMRG or to VUMPS.
+
+A live checkpoint left by an attempt that was killed mid-run is loaded before `init` is consulted: `main/dmrg.ckpt` for DMRG, `main/vumps.ckpt` for VUMPS. The sweep or iteration budget is reduced by the count stored in that file, and `conv.csv` continues from the energy recorded there. An unreadable checkpoint fails the attempt. `init` applies only when no live checkpoint is present.
 
 | Value | Description |
 |---|---|
-| `"random"` | Random MPS with `bond_dim = max_bond` (default). |
-| `"product"` | Deterministic product state (`bond_dim = 1`). Recommended for 2-site or CBE DMRG. |
-| `"resume"` | Loads `summary.state` from `main/dmrg.ckpt` (a prior attempt crashed mid-sweep) or `main/artifacts/state.ckpt` (a prior attempt returned cleanly without converging). Reduces the remaining sweep budget so the total sweep count is consistent. |
-| `"ckpt"` | Loads **only** the MPS state from a checkpoint file. No sweep count or convergence history is carried over — DMRG starts fresh from this state. |
+| `"product"` | A deterministic state of bond dimension 1. |
+| `"random"` | A random state of width `max_bond`. |
+| `"resume"` | The state in `main/artifacts/state.ckpt`, after a clean return that did not converge. The remaining budget is reduced by the count stored there. A converged archive is left in place. If no usable archive is present, the attempt warns and builds a random state instead. |
+| `"ckpt"` | The state alone, from `init_ckpt`, or from `initial.ckpt` in the run directory when `init_ckpt` is absent. The sweep or iteration count starts again at zero. |
+
+When `init = "ckpt"`, the checkpoint is resolved as follows:
+
+1. If `init_ckpt` is set (an absolute or relative path), that file is used directly.
+2. Otherwise, the runner looks for `initial.ckpt` in the run root directory (same directory as `config.toml`).
+
+When `iknot run create` is called and `init = "ckpt"` is active without an explicit `init_ckpt`, a relative symlink `initial.ckpt → ../../campaigns/<id>/initial.ckpt` is automatically created in the run directory so that all runs in the campaign share a single initial state placed at the campaign root.
+
+```toml
+[algorithm]
+init         = "ckpt"
+
+# Optional: override the default initial.ckpt location.
+# init_ckpt  = "/path/to/some/other/run/state.ckpt"
+```
+
+The files under `main/` are shared by every attempt of the run:
+
+| File | Role |
+|---|---|
+| `dmrg.ckpt` or `vumps.ckpt` | Written after every sweep or iteration and removed on any clean return. Present only when a previous attempt was killed mid-run; the next attempt loads it before consulting `init`. |
+| `artifacts/state.ckpt` | Final summary, written on every clean return, whether or not the run converged. Continuing from an unconverged copy requires `init = "resume"`. |
+| `conv.csv` | Running record of the calculation, appended across attempts. Sweep or iteration numbers are offset by the count stored in the checkpoint being resumed. DMRG writes the energy, its change, and the discarded weight; VUMPS writes the energy per site and the gradient as well. |
+
+The count stored in a checkpoint is the number of sweeps or iterations performed by the call that wrote it. On resumption that count is subtracted from `n_sweeps` or `n_iters`.
+
+#### DMRG specialties
+
+DMRG searches for the ground state of a finite MPS, and its budget is `[algorithm] n_sweeps`. A product state is the usual starting point for two-site or CBE DMRG. When `init` is omitted, the runner builds a random MPS.
 
 ##### `target_qn` — right-boundary quantum number
 
-For `init = "product"` and `init = "random"`, the optional `target_qn` key pins the right-boundary charge of the initial MPS to a specific quantum number sector. Alice's `init_mps` will raise a `ValueError` if the requested sector is unreachable for the given chain length and physical space.
+For `init = "product"` or `init = "random"`, the optional `target_qn` key pins the right-boundary charge of the initial MPS to a chosen quantum-number sector. Alice's `init_mps` raises `ValueError` when the requested sector is unreachable for the given chain length and physical space.
 
 When `target_qn` is omitted, Alice defaults to the vacuum charge (total charge zero), which is correct for even-length chains at half-filling / zero magnetization. For **odd-length chains** (e.g. a 3×3 Kagome lattice with L = 27 sites), the zero-charge sector does not exist and `target_qn` must be set explicitly.
 
@@ -158,28 +190,19 @@ The value must match Alice's internal charge convention for the active symmetry 
 | `U1,U1` / `Z2,U1` | array of 2 integers | `[charge, spin]` components |
 | `U1,SU2` / `Z2,SU2` | array of 2 integers | `[charge, S_in_half_units]` |
 
-`target_qn` is ignored for `init = "ckpt"` and `init = "resume"`.
+`target_qn` does not apply once the state is taken from a checkpoint, whether that is `init = "ckpt"`, `init = "resume"`, or a live `dmrg.ckpt`. The loaded MPS keeps the charge it already carries.
 
-When `init = "ckpt"`, the checkpoint file is resolved as follows:
+#### VUMPS specialties
 
-1. If `init_ckpt` is set (an absolute or relative path), that file is used directly.
-2. Otherwise, the runner looks for `initial.ckpt` in the run root directory (same directory as `config.toml`).
+VUMPS finds the ground state of one repeated cell of an infinite MPS. `geometry.lx` is the number of sites in that cell, and `bcx = "IBC"` keeps the bond that leaves the last site and enters the next copy. The budget is `[algorithm] n_iters`, and `scheme` is `"1s"`, `"2s"`, or `"1sp"`. `"product"` is the default. A one-site scheme cannot grow a cell of width 1, so `"product"` together with `scheme = "1s"` is rejected. When `init_bond` is set, a random cell uses that width instead of `max_bond`. `init = "ckpt"` must name an iMPS of this cell; a finite MPS is rejected.
 
-When `iknot run create` is called and `init = "ckpt"` is active without an explicit `init_ckpt`, a relative symlink `initial.ckpt → ../../campaigns/<id>/initial.ckpt` is automatically created in the run directory so that all runs in the campaign share a single initial state placed at the campaign root.
+`main/.vumps.lock` is an exclusive lock held for the duration of the attempt and removed when the attempt returns. A second launch that finds it held exits without writing status. An unexpected kill can leave the empty file in place; the lock is released with the process, so the following launch can acquire it.
 
-```toml
-[algorithm]
-init         = "ckpt"
-
-# Optional: override the default initial.ckpt location.
-# init_ckpt  = "/path/to/some/other/run/state.ckpt"
-```
-
-#### XTRG cooling schedule and resumption
+#### XTRG specialties
 
 XTRG has no `init` key: a fresh attempt builds `ρ(τ₀)` from `[algorithm] tau_0` via a Taylor expansion and cools it for a fixed `n_steps` doubling steps to `β_max = 2^n_steps × τ₀`. Because the schedule length is fixed rather than convergence-driven, resumption is automatic rather than configured — `run_xtrg.py` always checks for it, with no `init = "resume"` equivalent to opt into.
 
-`checkpoint_dir` and `artifacts_dir` are both set to `main/`, shared across every attempt of the run, so every checkpoint is already where the next attempt looks. Alice treats any archived `main/artifacts/step_XX.ckpt` as a valid restart point, so the runner picks its starting state from the first of these that applies:
+`checkpoint_dir` is set to `main/` and `artifacts_dir` to `main/artifacts/`. Both are shared across every attempt of the run, so each checkpoint already lies where the next attempt will look for it. Alice treats any archived `main/artifacts/step_XX.ckpt` as a valid restart point, and the runner takes its starting state from the first of the following that applies:
 
 | Candidate | Situation |
 |---|---|

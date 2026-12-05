@@ -190,6 +190,18 @@ class TestCreateCampaign:
         assert "n_steps" in text
         assert "e_tol" not in text
 
+    def test_vumps_defaults_describe_an_infinite_cell(self, tmp_path):
+        """A VUMPS campaign seeds an infinite cell and an iteration budget."""
+        campaigns_root = tmp_path / "campaigns"
+        campaigns_root.mkdir()
+        camp_dir = create_campaign("c1", "", "vumps", campaigns_root)
+        text = (camp_dir / "defaults.toml").read_text()
+        assert 'engine        = "vumps"' in text
+        assert 'bcx     = "IBC"' in text
+        assert "n_iters" in text
+        assert "env_maxiter   = 500" in text
+        assert "n_sweeps" not in text
+
     def test_unknown_algorithm_rejected(self, tmp_path):
         campaigns_root = tmp_path / "campaigns"
         campaigns_root.mkdir()

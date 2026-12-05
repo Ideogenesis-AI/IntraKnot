@@ -253,3 +253,53 @@ class TestReadStatusErrors:
         path.write_text('{"type": "attempt"}')
         with pytest.raises(KeyError):
             read_status(path)
+
+
+class TestClassifyRuntimeFailure:
+    """Failures every engine records the same way."""
+
+    def test_memory_error_is_restartable(self):
+        from intraknot.status import classify_runtime_failure
+
+        state, reason, restartable = classify_runtime_failure(MemoryError())
+        assert state == RunState.FAILED
+        assert reason == FailureReason.OUT_OF_MEMORY
+        assert restartable is True
+
+    def test_torch_out_of_memory_is_restartable(self):
+        import torch
+
+        from intraknot.status import classify_runtime_failure
+
+        state, reason, restartable = classify_runtime_failure(
+            torch.OutOfMemoryError("oom"),
+        )
+        assert state == RunState.FAILED
+        assert reason == FailureReason.OUT_OF_MEMORY
+        assert restartable is True
+
+    def test_runtime_error_is_a_numerical_failure(self):
+        from intraknot.status import classify_runtime_failure
+
+        state, reason, restartable = classify_runtime_failure(RuntimeError("lanczos"))
+        assert state == RunState.FAILED
+        assert reason == FailureReason.LINEAR_ALGEBRA_ERROR
+        assert restartable is False
+
+    def test_value_error_is_a_bad_parameter(self):
+        from intraknot.status import classify_runtime_failure
+
+        state, reason, restartable = classify_runtime_failure(ValueError("bond"))
+        assert state == RunState.INVALID
+        assert reason == FailureReason.BAD_PARAMETERS
+        assert restartable is False
+
+    def test_unknown_exception_stays_restartable(self):
+        from intraknot.status import classify_runtime_failure, runtime_failure_log
+
+        state, reason, restartable = classify_runtime_failure(OSError("node lost"))
+        assert state == RunState.FAILED
+        assert reason == FailureReason.SCHEDULER_FAILURE
+        assert restartable is True
+        assert runtime_failure_log(reason, "DMRG") == "Unhandled exception during DMRG"
+        assert runtime_failure_log(FailureReason.OUT_OF_MEMORY, "XTRG") == "Out of memory"

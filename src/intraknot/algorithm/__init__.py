@@ -30,4 +30,6 @@ run_dmrg
     DMRG ground-state search using Alice.
 run_xtrg
     XTRG finite-temperature cooling using Alice.
+run_vumps
+    VUMPS ground-state search for an infinite MPS using Alice.
 """

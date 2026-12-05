@@ -239,12 +239,14 @@ def load_run_rows(
         if attempt_dir:
             info_data = _read_json(attempt_dir / "info.json") or {}
 
-        # "iterations" generalizes DMRG's n_sweeps and XTRG's n_steps: both
-        # are a plain count of the optimization/cooling steps completed by
-        # the current attempt, just under a different name per engine.
+        # "iterations" generalizes DMRG's n_sweeps, XTRG's n_steps, and
+        # VUMPS's n_iters: each is a plain count of the steps completed so
+        # far, just under a different name per engine.
         iterations: Optional[int] = info_data.get("n_sweeps")
         if iterations is None:
             iterations = info_data.get("n_steps")
+        if iterations is None:
+            iterations = info_data.get("n_iters")
         max_bond_dim: Optional[int] = info_data.get("max_bond_dim")
 
         # Scientific config (for detail pane).

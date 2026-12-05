@@ -151,6 +151,8 @@ try:
         FailureReason,
         MainStatus,
         RunState,
+        classify_runtime_failure,
+        runtime_failure_log,
         write_status,
     )
 except ImportError:
@@ -170,6 +172,8 @@ except ImportError:
         FailureReason,
         MainStatus,
         RunState,
+        classify_runtime_failure,
+        runtime_failure_log,
         write_status,
     )
 
@@ -1040,9 +1044,9 @@ def run(run_dir: Path) -> None:
         end_state = RunState.INVALID
         end_reason = FailureReason.BAD_PARAMETERS
         restartable = False
-    # Both checkpoint clauses must precede the generic FileNotFoundError /
-    # ValueError clause below, which would otherwise absorb them and report
-    # a checkpoint problem as a bad-parameter one.
+    # Checkpoint and non-finite failures subclass FileNotFoundError, ValueError,
+    # or RuntimeError. They have to be handled before classify_runtime_failure,
+    # which would record them as a bad parameter or a numerical failure.
     except _CheckpointMissing:
         logger.exception("Required XTRG checkpoint missing")
         end_state = RunState.INVALID
@@ -1057,23 +1061,9 @@ def run(run_dir: Path) -> None:
         logger.exception("Non-finite XTRG observable")
         end_reason = FailureReason.NAN_DETECTED
         restartable = False
-    except MemoryError:
-        logger.exception("Out of memory")
-        end_reason = FailureReason.OUT_OF_MEMORY
-        restartable = True
-    except (FileNotFoundError, KeyError, TypeError, ValueError, NotImplementedError):
-        logger.exception("Invalid XTRG configuration")
-        end_state = RunState.INVALID
-        end_reason = FailureReason.BAD_PARAMETERS
-        restartable = False
-    except RuntimeError:
-        logger.exception("XTRG numerical failure")
-        end_reason = FailureReason.LINEAR_ALGEBRA_ERROR
-        restartable = False
-    except Exception:
-        logger.exception("Unhandled exception during XTRG")
-        end_reason = FailureReason.SCHEDULER_FAILURE
-        restartable = True
+    except Exception as exc:
+        end_state, end_reason, restartable = classify_runtime_failure(exc)
+        logger.exception(runtime_failure_log(end_reason, "XTRG"))
 
     ended_at = datetime.datetime.now(datetime.timezone.utc).isoformat()
 
