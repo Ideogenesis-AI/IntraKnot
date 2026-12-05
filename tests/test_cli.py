@@ -179,7 +179,7 @@ class TestRunStart:
 
     def _machine(self):
         from intraknot.config import MachineConfig, PathsConfig
-        return MachineConfig(paths=PathsConfig(command="python"))
+        return MachineConfig(configs_dir=Path("configs"), paths=PathsConfig(command="python"))
 
     def test_invokes_slurm_script_directly(self, tmp_path):
         self._make_run_dir(tmp_path)
@@ -385,7 +385,7 @@ class TestRunStartScanExitCode:
 
     def _machine(self):
         from intraknot.config import MachineConfig, PathsConfig
-        return MachineConfig(paths=PathsConfig(command="python"))
+        return MachineConfig(configs_dir=Path("configs"), paths=PathsConfig(command="python"))
 
     def _make_campaign(self, base: Path, run_ids: list) -> tuple:
         import csv
@@ -753,8 +753,29 @@ class TestRunExecCLI:
         exec_script.write_text("# exec script\n")
         return camps_root, runs_root, runner
 
+    @pytest.mark.parametrize("contents, message", [
+        (None, "Missing machine Slurm"),
+        ("[broken", "Error"),
+        ('[basic]\naccount = "_init_"', "account"),
+        ('[exec]\npartition = "_init_"', "partition"),
+    ])
+    def test_invalid_machine_slurm_leaves_run_untouched(self, tmp_path, contents, message):
+        if contents is not None:
+            (tmp_path / "slurm.toml").write_text(contents)
+        camps_root, runs_root, runner = self._setup(tmp_path)
+        result = runner.invoke(main, [
+            "run", "exec", "my_exec", "r1", "--campaign", "c1",
+            "--campaigns-root", str(camps_root), "--runs-root", str(runs_root),
+            "--machine", str(tmp_path),
+        ])
+        assert result.exit_code != 0
+        assert message in result.output
+        assert not (runs_root / "r1" / "algorithm" / "my_exec.py").exists()
+        assert not (runs_root / "r1" / "exec" / "my_exec").exists()
+
     def test_exec_local_sets_iknot_attempt(self, tmp_path):
         camps_root, runs_root, runner = self._setup(tmp_path)
+        (tmp_path / "slurm.toml").write_text('[exec]\npartition = "destination"\n')
         captured_env = {}
 
         def fake_run(cmd, **kwargs):
@@ -762,17 +783,28 @@ class TestRunExecCLI:
             captured_env.update(kwargs.get("env", {}))
             return subprocess.CompletedProcess(cmd, 0, "", "")
 
-        with patch("intraknot.cli.subprocess.run", side_effect=fake_run):
+        from intraknot.config import load_config
+
+        with (
+            patch("intraknot.config.load_config", wraps=load_config) as read,
+            patch("intraknot.cli.subprocess.run", side_effect=fake_run),
+        ):
             result = runner.invoke(
                 main,
                 ["run", "exec", "my_exec", "r1",
                  "--campaign", "c1",
                  "--campaigns-root", str(camps_root),
                  "--runs-root", str(runs_root),
+                 "--machine", str(tmp_path),
                  "--local",
                  "--attempt", "attempt_01"],
             )
         assert result.exit_code == 0, result.output
+        reads = [call.args[0] for call in read.call_args_list]
+        assert reads.count(tmp_path / "slurm.toml") == 1
+        assert runs_root / "r1" / "slurm.toml" not in reads
+        script = runs_root / "r1" / "exec" / "my_exec" / "submit.slurm"
+        assert "--partition=destination" in script.read_text()
         assert captured_env.get("IKNOT_ATTEMPT") == "attempt_01"
 
 

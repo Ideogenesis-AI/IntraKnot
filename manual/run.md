@@ -269,7 +269,7 @@ model = "algorithm/my_hubbard.py:build_model"
 
 All four keys are optional and independent: specify only the stages you want to override. Entries in `[plugin]` take precedence over Alice's built-in dispatch tables but are overridden by any callable passed directly to `build_interaction` at the Python API level.
 
-**`slurm.toml`** is a copy of the campaign's `slurm.toml`. Edit it here for single-run Slurm overrides (e.g. a longer walltime for a larger bond dimension) without affecting other runs in the campaign.
+**`slurm.toml`** is a copy of the campaign's `slurm.toml`. Edit it here for single-run submit and resume overrides (e.g. a longer walltime for a larger bond dimension) without affecting other runs in the campaign.
 
 ---
 
@@ -398,7 +398,9 @@ iknot run exec [OPTIONS] SCRIPT_NAME RUN_ID
 2. `campaigns/<CAMPAIGN_ID>/algorithm/<SCRIPT_NAME>.py` — the campaign's shared script.
 3. The `intraknot` package — bundled scripts distributed with IntraKnot.
 
-The script is copied into `runs/<RUN_ID>/algorithm/` and a Slurm script is written to `runs/<RUN_ID>/exec/<SCRIPT_NAME>/submit.slurm` using the `[exec]` section of the run's `slurm.toml`. The exec job is then submitted via `sbatch`, or run locally with `--local`.
+Exec reads account and mail settings from `[basic]` and resources from `[exec]` in the machine’s `slurm.toml`. It never reads or writes `runs/<RUN_ID>/slurm.toml`. Use `--machine DIR` to select the directory containing `paths.toml` and `slurm.toml` (default `./configs`).
+
+The machine Slurm file is required even with `--local`. IntraKnot validates it before copying a script into `runs/<RUN_ID>/algorithm/` or creating an exec slot. It writes `runs/<RUN_ID>/exec/<SCRIPT_NAME>/submit.slurm` and submits with `sbatch` or runs the script with bash for `--local`.
 
 **Promotion only happens once.** The copy into `runs/<RUN_ID>/algorithm/` is skipped if that file already exists, and the search path checks the run directory *before* the campaign directory. This means that once a script has been promoted to a run, editing the campaign-level (or package) copy has no effect on that run — `iknot run exec` keeps using the stale run-level copy. Either edit `runs/<RUN_ID>/algorithm/<SCRIPT_NAME>.py` directly, or delete it first (see below) so it gets re-promoted from the campaign.
 

@@ -25,7 +25,7 @@ from unittest.mock import patch
 
 import pytest
 
-from intraknot.config import MachineConfig, PathsConfig
+from intraknot.config import MachineConfig, PathsConfig, load_machine_config
 import yaml
 
 from intraknot.alg_lock import AlgorithmLock
@@ -106,7 +106,7 @@ class TestRenderSlurmHeader:
 # ---------------------------------------------------------------------------
 
 def _make_machine() -> MachineConfig:
-    return MachineConfig(paths=PathsConfig(command="uv run"))
+    return MachineConfig(configs_dir=Path("configs"), paths=PathsConfig(command="uv run"))
 
 
 def _write_slurm_toml(run_dir: Path, **overrides) -> None:
@@ -507,7 +507,9 @@ class TestWriteSlurmScript:
         (run_dir / "main" / "logs").mkdir(parents=True)
         _write_slurm_toml(run_dir)
         _stub_runner(run_dir)
-        machine = MachineConfig(paths=PathsConfig(command="uv run", scratch_node="/scratch/$USER"))
+        machine = MachineConfig(
+            configs_dir=tmp_path, paths=PathsConfig(command="uv run", scratch_node="/scratch/$USER")
+        )
         text = write_slurm_script(run_dir, machine, "run01").read_text()
         assert 'export YUZUHA_CACHE_PATH="/scratch/$USER/.yuzuha"' in text
 
@@ -632,45 +634,76 @@ class TestPrepareExec:
 # ---------------------------------------------------------------------------
 
 class TestWriteExecSlurmScript:
-    def test_writes_to_exec_slot(self, tmp_path):
+    @pytest.fixture
+    def machine(self, tmp_path):
+        configs = tmp_path / "configs"
+        configs.mkdir()
+        _write_slurm_toml(configs)
+        return load_machine_config(configs)
+
+    def test_missing_machine_config(self, tmp_path, machine):
+        (tmp_path / "configs" / "slurm.toml").unlink()
+        _write_slurm_toml(tmp_path)
+        with pytest.raises(FileNotFoundError, match="Missing machine Slurm"):
+            write_exec_slurm_script(tmp_path, "compute_sf", machine)
+        assert not (tmp_path / "exec").exists()
+
+    def test_machine_override(self, tmp_path):
+        dest = tmp_path / "destination"
+        dest.mkdir()
+        (dest / "paths.toml").write_text('[paths]\ncommand = "destination-python"\n')
+        (dest / "slurm.toml").write_text(
+            '[basic]\naccount = "destination"\n[exec]\npartition = "short"\n'
+            'mem = ""\nthreads_per_core = 1\n'
+        )
+        frozen = tmp_path / "slurm.toml"
+        original = '[basic]\naccount = "foreign"\n[exec]\npartition = "foreign"\nmem = "256G"\n'
+        frozen.write_text(original)
+        machine = load_machine_config(dest)
+        text = write_exec_slurm_script(tmp_path, "compute_sf", machine).read_text()
+        assert "--account=destination" in text
+        assert "--partition=short" in text
+        assert "destination-python" in text
+        assert "--threads-per-core=1" in text
+        assert "--mem" not in text
+        assert "foreign" not in text
+        assert frozen.read_text() == original
+
+    def test_writes_to_exec_slot(self, tmp_path, machine):
         run_dir = tmp_path / "run01"
         (run_dir / "exec" / "compute_sf" / "logs").mkdir(parents=True)
-        _write_slurm_toml(run_dir)
-        machine = _make_machine()
         script = write_exec_slurm_script(run_dir, "compute_sf", machine)
         assert script == run_dir / "exec" / "compute_sf" / "submit.slurm"
         assert script.exists()
 
-    def test_exec_script_uses_exec_section(self, tmp_path):
+    def test_exec_script_uses_exec_section(self, tmp_path, machine):
         run_dir = tmp_path / "run01"
         (run_dir / "exec" / "compute_sf" / "logs").mkdir(parents=True)
-        (run_dir / "slurm.toml").write_text(
+        (tmp_path / "configs" / "slurm.toml").write_text(
             '[basic]\naccount = "proj"\n'
             '[main]\npartition = "long"\ntime = "24:00:00"\nmem = "200000"\n'
             'ntasks = 1\nnodes = 1\ncpus_per_task = 32\n'
             '[exec]\npartition = "short"\ntime = "02:00:00"\nmem = "16000"\n'
             'ntasks = 1\nnodes = 1\ncpus_per_task = 8\n'
         )
-        text = write_exec_slurm_script(run_dir, "compute_sf", _make_machine()).read_text()
+        text = write_exec_slurm_script(run_dir, "compute_sf", machine).read_text()
         # Should use exec section values, not main section
         assert "short" in text
         assert "02:00:00" in text
         assert "16000" in text
         assert "24:00:00" not in text
 
-    def test_script_calls_correct_python_file(self, tmp_path):
+    def test_script_calls_correct_python_file(self, tmp_path, machine):
         run_dir = tmp_path / "run01"
         (run_dir / "exec" / "compute_sf" / "logs").mkdir(parents=True)
-        _write_slurm_toml(run_dir)
-        text = write_exec_slurm_script(run_dir, "compute_sf", _make_machine()).read_text()
+        text = write_exec_slurm_script(run_dir, "compute_sf", machine).read_text()
         assert "compute_sf.py" in text
         assert "--run-dir" in text
 
-    def test_exports_yuzuha_cache_path(self, tmp_path):
+    def test_exports_yuzuha_cache_path(self, tmp_path, machine):
         run_dir = tmp_path / "run01"
         (run_dir / "exec" / "compute_sf" / "logs").mkdir(parents=True)
-        _write_slurm_toml(run_dir)
-        machine = MachineConfig(paths=PathsConfig(command="uv run", scratch_node="/scratch/$USER"))
+        machine.paths.scratch_node = "/scratch/$USER"
         text = write_exec_slurm_script(run_dir, "compute_sf", machine).read_text()
         assert 'export YUZUHA_CACHE_PATH="/scratch/$USER/.yuzuha"' in text
 
@@ -963,7 +996,9 @@ class TestEngineLookupSnippet:
         campaigns_root = tmp_path / "campaigns"
         runs_root = tmp_path / "runs"
         camp_dir = create_campaign("c1", "", "dmrg", campaigns_root)
-        machine = MachineConfig(paths=PathsConfig(command="uv run", scratch_node="/scratch/$USER"))
+        machine = MachineConfig(
+            configs_dir=tmp_path, paths=PathsConfig(command="uv run", scratch_node="/scratch/$USER")
+        )
 
         text = write_array_slurm_script(camp_dir, runs_root, machine, "1-5").read_text()
         assert 'export YUZUHA_CACHE_PATH="/scratch/$USER/.yuzuha"' in text

@@ -22,6 +22,8 @@ Helper functions are kept in `helpers.py` to remain importable from test
 modules without resorting to `sys.path` manipulation.
 """
 
+from pathlib import Path
+
 import pytest
 
 from helpers import make_machine, make_run_dir  # noqa: F401  (re-exported via conftest)
@@ -31,4 +33,4 @@ from intraknot.config import MachineConfig, PathsConfig
 @pytest.fixture()
 def machine() -> MachineConfig:
     """A `MachineConfig` with the `uv run` Python command."""
-    return MachineConfig(paths=PathsConfig(command="uv run"))
+    return MachineConfig(configs_dir=Path("configs"), paths=PathsConfig(command="uv run"))

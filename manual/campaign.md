@@ -67,7 +67,7 @@ All bundled runners are installed because each run picks its engine through `[al
 
 `**defaults.toml**` is the campaign's baseline scientific configuration. It is an Alice-compatible TOML file with up to three sections: `[geometry]`, `[model]`, and `[algorithm]`. When a run is created with `iknot run create`, the campaign's `defaults.toml` is merged with any per-run overrides to produce the run's `config.toml`. Edit `defaults.toml` after creating the campaign and before creating any runs to set the shared parameters for the whole parameter study.
 
-`**slurm.toml**` is a verbatim copy of `configs/slurm.toml` at the time the campaign is created. Edit it here to set campaign-wide Slurm settings (e.g. partition, walltime suited to the expected bond dimension).
+`**slurm.toml**` is a verbatim copy of `configs/slurm.toml` at the time the campaign is created. Exec uses the machine file directly. Edit the campaign copy to set main job defaults for new runs (e.g. partition, walltime suited to the expected bond dimension).
 
 ---
 

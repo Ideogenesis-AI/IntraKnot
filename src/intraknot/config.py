@@ -117,7 +117,7 @@ class SlurmJobConfig:
     ntasks: int = 1
     nodes: int = 1
     cpus_per_task: int = 8
-    threads_per_core: int = 0
+    threads_per_core: int = 1
     gres: str = ""
 
 
@@ -169,16 +169,46 @@ class MachineConfig:
     """Machine configuration assembled from `configs/paths.toml`.
 
     Slurm scheduling settings are no longer part of `MachineConfig`; they
-    live in `slurm.toml` at the run level and are loaded on demand by
+    live in run, campaign, or machine `slurm.toml` files and are loaded on demand by
     `load_slurm_toml`.
 
     Parameters
     ----------
     paths:
         Filesystem path settings.
+    configs_dir:
+        Machine directory containing paths.toml and slurm.toml.
     """
 
     paths: PathsConfig = field(default_factory=PathsConfig)
+    configs_dir: Path = field(kw_only=True)
+
+    def load_exec_slurm(self) -> SlurmTomlConfig:
+        """Read and validate the machine settings used for exec jobs.
+
+        Returns
+        -------
+        SlurmTomlConfig
+            Machine account, mail, and exec resources.
+
+        Raises
+        ------
+        FileNotFoundError
+            If the machine slurm.toml is missing.
+        ValueError
+            If the TOML is invalid or an exec setting still contains _init_.
+        """
+        path = self.configs_dir / "slurm.toml"
+        try:
+            raw = load_config(path)
+        except FileNotFoundError as exc:
+            raise FileNotFoundError(f"Missing machine Slurm configuration: {path}") from exc
+        settings = {section: raw.get(section, {}) for section in ("basic", "exec")}
+        for section, fields in settings.items():
+            for key, value in fields.items():
+                if value == "_init_":
+                    raise ValueError(f"Set [{section}] {key} in {path} before running exec")
+        return _parse_slurm(settings)
 
 
 # ---------------------------------------------------------------------------
@@ -342,7 +372,10 @@ def load_slurm_toml(path: Path) -> SlurmTomlConfig:
     if not path.exists():
         return SlurmTomlConfig()
 
-    raw = load_config(path)
+    return _parse_slurm(load_config(path))
+
+
+def _parse_slurm(raw: dict) -> SlurmTomlConfig:
     basic_raw = raw.get("basic", {})
     main_raw = raw.get("main", {})
     exec_raw = raw.get("exec", {})
@@ -364,6 +397,7 @@ def load_slurm_toml(path: Path) -> SlurmTomlConfig:
             ntasks=int(d.get("ntasks", _defaults.ntasks)),
             nodes=int(d.get("nodes", _defaults.nodes)),
             cpus_per_task=int(d.get("cpus_per_task", _defaults.cpus_per_task)),
+            threads_per_core=int(d.get("threads_per_core", _defaults.threads_per_core)),
             gres=d.get("gres", _defaults.gres),
         )
 
@@ -401,7 +435,7 @@ def load_machine_config(configs_dir: Path) -> MachineConfig:
             command=raw.get("command", paths_cfg.command),
         )
 
-    return MachineConfig(paths=paths_cfg)
+    return MachineConfig(paths=paths_cfg, configs_dir=configs_dir.resolve())
 
 
 def load_cluster_discovery(configs_dir: Path) -> Optional[ClusterDiscovery]:
